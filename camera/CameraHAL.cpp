@@ -95,6 +95,223 @@ static int camera_get_camera_info(int id, struct camera_info* info)
     return res;
 }
 
+// Video recording. The stock HAL only records in metadata mode (its plain mode hands out buffers
+// the HIDL camera layer does not know), and the Pie encoder path cannot take the metadata. So the
+// stock HAL stays in metadata mode, and every frame is copied to a normal buffer here. Frame layout
+// and metadata from the stock camera_hal (G361FXXU1AOL1): eType, ?, vaddr, ..., width, height,
+// stride, slice height at 28, 32, 36, 40.
+#define VIDEO_BUFFERS 6
+#define VIDEO_META_SIZE 48
+
+struct video_context {
+    camera_device_t *dev;
+    camera_device_ops_t stock;
+    int (*stock_close)(hw_device_t *);
+    camera_data_timestamp_callback data_ts;
+    camera_request_memory get_memory;
+    void *user;
+    bool planar;
+    bool swap_uv;
+    camera_memory_t *pool;
+    size_t frame_size;
+    bool busy[VIDEO_BUFFERS];
+    pthread_mutex_t lock;
+};
+
+static video_context video_contexts[2] = {
+    { NULL, {}, NULL, NULL, NULL, NULL, false, false, NULL, 0, {}, PTHREAD_MUTEX_INITIALIZER },
+    { NULL, {}, NULL, NULL, NULL, NULL, false, false, NULL, 0, {}, PTHREAD_MUTEX_INITIALIZER },
+};
+
+static video_context *video_find(const camera_device_t *dev)
+{
+    for (size_t i = 0; i < 2; i++)
+        if (video_contexts[i].dev == dev)
+            return &video_contexts[i];
+    return NULL;
+}
+
+static video_context *video_find_user(void *user)
+{
+    for (size_t i = 0; i < 2; i++)
+        if (video_contexts[i].dev && video_contexts[i].user == user)
+            return &video_contexts[i];
+    return NULL;
+}
+
+// Copies one frame without padding. NV21 becomes NV12 (what OMX calls YUV420SemiPlanar).
+static void video_copy(const video_context *c, uint8_t *dst, const uint8_t *src, int w, int h,
+        int stride, int slice)
+{
+    for (int y = 0; y < h; y++)
+        memcpy(dst + y * w, src + y * stride, w);
+    uint8_t *duv = dst + w * h;
+    const uint8_t *suv = src + stride * slice;
+    if (c->planar) {
+        for (int p = 0; p < 2; p++) {
+            for (int y = 0; y < h / 2; y++)
+                memcpy(duv + y * (w / 2), suv + y * (stride / 2), w / 2);
+            duv += (w / 2) * (h / 2);
+            suv += (stride / 2) * (slice / 2);
+        }
+        return;
+    }
+    for (int y = 0; y < h / 2; y++) {
+        uint8_t *d = duv + y * w;
+        memcpy(d, suv + y * stride, w);
+        if (c->swap_uv) {
+            for (int x = 0; x + 1 < w; x += 2) {
+                uint8_t t = d[x];
+                d[x] = d[x + 1];
+                d[x + 1] = t;
+            }
+        }
+    }
+}
+
+static void video_data_ts(int64_t timestamp, int32_t msg_type, const camera_memory_t *data,
+        unsigned index, void *user)
+{
+    video_context *c = video_find_user(user);
+    if (!c)
+        return;
+    if (!data || !data->data || data->size < VIDEO_META_SIZE)
+        return;
+    const int32_t *md = (const int32_t *)data->data;
+    const uint8_t *src = (const uint8_t *)(uintptr_t)md[2];
+    int w = md[7], h = md[8], stride = md[9], slice = md[10];
+    int slot = -1;
+    if (md[0] == 0 && src && w > 0 && h > 0 && w <= 4096 && h <= 4096 && stride >= w && slice >= h
+            && stride <= 8192 && slice <= 8192) {
+        size_t size = (size_t)w * h * 3 / 2;
+        pthread_mutex_lock(&c->lock);
+        if (c->pool && c->frame_size != size) {
+            bool used = false;
+            for (int i = 0; i < VIDEO_BUFFERS; i++)
+                used |= c->busy[i];
+            if (!used) {
+                c->pool->release(c->pool);
+                c->pool = NULL;
+            }
+        }
+        if (!c->pool && c->get_memory) {
+            c->pool = c->get_memory(-1, size, VIDEO_BUFFERS, user);
+            c->frame_size = size;
+            memset(c->busy, 0, sizeof(c->busy));
+        }
+        if (c->pool && c->pool->data && c->frame_size == size) {
+            for (int i = 0; i < VIDEO_BUFFERS && slot < 0; i++)
+                if (!c->busy[i])
+                    slot = i;
+            if (slot >= 0)
+                c->busy[slot] = true;
+        }
+        camera_memory_t *pool = c->pool;
+        pthread_mutex_unlock(&c->lock);
+        if (slot >= 0)
+            video_copy(c, (uint8_t *)pool->data + slot * size, src, w, h, stride, slice);
+    } else {
+        ALOGE("%s: unexpected video metadata (type %d, %dx%d, %d/%d)", __func__, md[0], w, h,
+              stride, slice);
+    }
+    (void)index;
+    // The stock buffer goes straight back.
+    c->stock.release_recording_frame(c->dev, data->data);
+    if (slot >= 0)
+        c->data_ts(timestamp, msg_type, c->pool, slot, user);
+}
+
+static void video_set_callbacks(struct camera_device *dev, camera_notify_callback notify_cb,
+        camera_data_callback data_cb, camera_data_timestamp_callback data_cb_timestamp,
+        camera_request_memory get_memory, void *user)
+{
+    video_context *c = video_find(dev);
+    if (!c)
+        return;
+    c->data_ts = data_cb_timestamp;
+    c->get_memory = get_memory;
+    c->user = user;
+    c->stock.set_callbacks(dev, notify_cb, data_cb, data_cb_timestamp ? video_data_ts : NULL,
+                           get_memory, user);
+}
+
+static int video_store_meta_data(struct camera_device *dev, int enable)
+{
+    (void)dev;
+    // Only plain frames for the framework.
+    return enable ? -ENOSYS : 0;
+}
+
+static int video_start_recording(struct camera_device *dev)
+{
+    video_context *c = video_find(dev);
+    if (!c)
+        return -EINVAL;
+    char *params = c->stock.get_parameters ? c->stock.get_parameters(dev) : NULL;
+    c->planar = params && strstr(params, "video-frame-format=yuv420p");
+    c->swap_uv = !c->planar;
+    if (params) {
+        if (c->stock.put_parameters)
+            c->stock.put_parameters(dev, params);
+        else
+            free(params);
+    }
+    ALOGI("%s: %s frames", __func__, c->planar ? "planar" : "semi-planar");
+    c->stock.store_meta_data_in_buffers(dev, 1);
+    return c->stock.start_recording(dev);
+}
+
+static void video_release_frame(struct camera_device *dev, const void *opaque)
+{
+    video_context *c = video_find(dev);
+    if (!c)
+        return;
+    pthread_mutex_lock(&c->lock);
+    const uint8_t *base = c->pool ? (const uint8_t *)c->pool->data : NULL;
+    const uint8_t *p = (const uint8_t *)opaque;
+    if (base && p >= base && p < base + c->frame_size * VIDEO_BUFFERS)
+        c->busy[(p - base) / c->frame_size] = false;
+    pthread_mutex_unlock(&c->lock);
+}
+
+static int video_close(hw_device_t *hwdev)
+{
+    video_context *c = video_find((camera_device_t *)hwdev);
+    if (!c)
+        return -EINVAL;
+    int res = c->stock_close(hwdev);
+    pthread_mutex_lock(&c->lock);
+    if (c->pool)
+        c->pool->release(c->pool);
+    c->pool = NULL;
+    c->dev = NULL;
+    c->user = NULL;
+    pthread_mutex_unlock(&c->lock);
+    return res;
+}
+
+static void video_wrap(camera_device_t *dev)
+{
+    // The stock HAL allocates the ops table and frees it on close: patch it in place.
+    camera_device_ops_t *ops = (camera_device_ops_t *)dev->ops;
+    video_context *c = video_find(NULL);
+    if (!c || !ops || !ops->set_callbacks || !ops->store_meta_data_in_buffers
+            || !ops->start_recording || !ops->release_recording_frame)
+        return;
+    c->stock = *ops;
+    c->stock_close = dev->common.close;
+    c->data_ts = NULL;
+    c->get_memory = NULL;
+    c->user = NULL;
+    c->pool = NULL;
+    c->dev = dev;
+    ops->set_callbacks = video_set_callbacks;
+    ops->store_meta_data_in_buffers = video_store_meta_data;
+    ops->start_recording = video_start_recording;
+    ops->release_recording_frame = video_release_frame;
+    dev->common.close = video_close;
+}
+
 static int camera_device_open(const hw_module_t* mod, const char* name, hw_device_t** dev)
 {
     (void)mod;
@@ -103,6 +320,8 @@ static int camera_device_open(const hw_module_t* mod, const char* name, hw_devic
     // Hand the stock HAL its own module so its internal checks match.
     int res = camera_mrvl.camera_open_dev(&camera_mrvl.HMI->common, name, dev);
     ALOGI("%s: camera %s -> %d", __func__, name, res);
+    if (res == 0 && dev && *dev)
+        video_wrap((camera_device_t *)*dev);
     return res;
 }
 
