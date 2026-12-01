@@ -98,7 +98,7 @@ static int sysfs_write_int(char *path, int value)
 }
 
 /*
- * GPU / DDR interaction boost. The 3D GPU, the 2D engine (all HWC composition) and the DDR
+ * CPU / GPU / DDR interaction boost. The 3D GPU, the 2D engine (all HWC composition) and the DDR
  * bus start every gesture at their lowest clock and their governors react late: the
  * notification shade ran at ~30 fps with 65 ms p90 frames, 34 ms with the clocks held up.
  * On interaction/launch the minimum clocks are raised for BOOST_MS, then put back.
@@ -111,6 +111,11 @@ static int sysfs_write_int(char *path, int value)
 #define GPU2D_BOOST 416000
 #define DDR_BOOST 416000
 #define CLK_FLOOR 156000
+/* The interactive governor needs two samples (40 ms) to reach the top clock; its boostpulse node
+ * is not accessible here. */
+#define CPU_MIN CPUFREQ_PATH "scaling_min_freq"
+#define CPU_BOOST 1248000
+#define CPU_FLOOR 624000
 #define BOOST_MS 1500
 
 static pthread_mutex_t boost_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -120,6 +125,7 @@ static bool boost_thread_started = false;
 
 static void set_clock_floor(bool boost)
 {
+    sysfs_write_int(CPU_MIN, boost ? CPU_BOOST : CPU_FLOOR);
     sysfs_write_int(GPU3D_MIN, boost ? GPU3D_BOOST : CLK_FLOOR);
     sysfs_write_int(GPU2D_MIN, boost ? GPU2D_BOOST : CLK_FLOOR);
     sysfs_write_int(DDR_MIN, boost ? DDR_BOOST : CLK_FLOOR);

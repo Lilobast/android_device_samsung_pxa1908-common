@@ -8,6 +8,9 @@ hwc.virtual.gcu.enable=0
 # Patched HWUI takes the age from the window's BufferQueue instead.
 debug.hwui.window_buffer_age=true
 
+# Keep the compiled GL programs of every app (patched HWUI)
+debug.hwui.program_cache=true
+
 debug.falsing_log=true
 debug.falsing_logcat=true
 
