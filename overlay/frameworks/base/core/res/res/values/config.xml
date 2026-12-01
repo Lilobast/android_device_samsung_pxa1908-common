@@ -156,6 +156,9 @@
          we rely on gravity to determine the effective orientation. -->
     <bool name="config_deskDockEnablesAccelerometer">false</bool>
 
+    <!-- The driver scans for the saved networks by itself (sched_scan) while the screen is off -->
+    <bool translatable="false" name="config_wifi_background_scan_support">true</bool>
+
     <!-- Boolean indicating whether the wifi chipset has dual frequency band support -->
     <bool translatable="false" name="config_wifi_dual_band_support">true</bool>
 

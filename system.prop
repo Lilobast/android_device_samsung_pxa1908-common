@@ -15,6 +15,8 @@ debug.hwui.early_init=true
 
 # Wait for a queued frame which the GPU is still drawing until 6 ms before the vsync (patched SurfaceFlinger)
 debug.sf.latch_margin_ns=6000000
+# and apply resizes of windows at once
+debug.sf.early_sync=true
 
 debug.falsing_log=true
 debug.falsing_logcat=true
