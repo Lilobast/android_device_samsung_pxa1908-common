@@ -10,6 +10,8 @@ debug.hwui.window_buffer_age=true
 
 # Keep the compiled GL programs of every app (patched HWUI)
 debug.hwui.program_cache=true
+# and create the GL context of an app while it starts
+debug.hwui.early_init=true
 
 debug.falsing_log=true
 debug.falsing_logcat=true
