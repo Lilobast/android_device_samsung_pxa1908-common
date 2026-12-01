@@ -80,3 +80,6 @@ DEVICE_MANIFEST_FILE := $(COMMON_PATH)/manifest.xml
 
 # Pie: the framework only talks to wpa_supplicant/hostapd over HIDL
 WPA_SUPPLICANT_USE_HIDL := true
+
+# SurfaceFlinger looks for new frames 5 ms after the vsync: more time for the apps and the GPU
+SF_VSYNC_EVENT_PHASE_OFFSET_NS := 5000000

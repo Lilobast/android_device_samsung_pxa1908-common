@@ -13,6 +13,9 @@ debug.hwui.program_cache=true
 # and create the GL context of an app while it starts
 debug.hwui.early_init=true
 
+# Wait for a queued frame which the GPU is still drawing until 6 ms before the vsync (patched SurfaceFlinger)
+debug.sf.latch_margin_ns=6000000
+
 debug.falsing_log=true
 debug.falsing_logcat=true
 
