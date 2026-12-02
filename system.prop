@@ -17,6 +17,9 @@ debug.hwui.early_init=true
 debug.sf.latch_margin_ns=6000000
 # and apply resizes of windows at once
 debug.sf.early_sync=true
+# and give a layer's previous buffer back to the app when the next one is latched: the
+# hwcomposer has finished reading it by then (patched SurfaceFlinger)
+ro.sf.release_buffer_on_latch=1
 
 debug.falsing_log=true
 debug.falsing_logcat=true
