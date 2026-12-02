@@ -476,6 +476,9 @@ on property:sys.boot_completed=1
 
     write /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor interactive
     write /sys/class/devfreq/devfreq-vpu.0/userspace/set_freq 416000
+    # The 2D engine composes every frame (HWC) and copies decoded video: its ondemand governor
+    # (up at 90 % load) left it at 156/312 MHz, 1080p video then missed frames (uneven 1/3 vsyncs).
+    write /sys/devices/platform/soc.2/d4200000.axi/c0400000.gpu/gpu/gpu1/gpufreq/ondemand/up_threshold 60
     write /sys/class/devfreq/devfreq-ddr/governor throughput
     write /sys/class/devfreq/devfreq-ddr/polling_interval 50
     write /sys/devices/system/cpu/cpufreq/interactive/hispeed_freq 624000
