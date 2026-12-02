@@ -20,6 +20,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <atomic>
+
 namespace android {
 
 // OMX parameter index (vendor range) of ACodec's request to OMXNodeInstance to copy the decoder
@@ -52,23 +54,54 @@ public:
 
     // Queue a copy of `rows` rows of `rowBytes` bytes. Returns false (nothing queued) when the 2D
     // path can't be used for these buffers.
+    //
+    // A non-zero key keeps the 2D-engine surface of that buffer for the next copies: mapping a
+    // buffer for the 2D engine maps and cleans all its pages, which costs more than the copy. The
+    // key must change when the memory behind the address does (or call invalidate()).
     bool copyPlane(const void *src, size_t srcStride, void *dst, size_t dstStride,
-            size_t rowBytes, size_t rows);
+            size_t rowBytes, size_t rows, uint64_t srcKey = 0, uint64_t dstKey = 0);
 
     // Copy `len` bytes: whole 4 KB rows with the 2D engine, the tail with the CPU. Waits for the
     // copy. Returns false (nothing copied) when the 2D path can't be used.
-    bool copyLinear(const void *src, void *dst, size_t len);
+    bool copyLinear(const void *src, void *dst, size_t len, uint64_t srcKey = 0,
+            uint64_t dstKey = 0);
+
+    // Forget the kept surfaces before the next copy (any thread).
+    void invalidate() { mInvalidate = true; }
 
     // Wait for queued copies to complete.
     void finish();
+
+    // Drop the CPU cache lines of [addr, addr + len) after the 2D engine wrote cached memory, so
+    // that the CPU reads what the 2D engine wrote. Returns false if this is not possible.
+    bool invalidateCpuCache(void *addr, size_t len);
+
+    // Write back dirty CPU cache lines of [addr, addr + len) before the 2D engine reads them.
+    bool cleanCpuCache(void *addr, size_t len);
 
 private:
     bool init();
     static bool physContiguous(const void *addr, size_t len, uint32_t *phys);
     static void *createSurface(void *context, const void *addr, size_t len, size_t stride,
             size_t rows);
+    void *surface(uint64_t key, const void *addr, size_t len, size_t stride, size_t rows);
+    void dropCache();
 
-    enum { kMaxSurfaces = 8 };
+    enum { kMaxSurfaces = 8, kMaxCached = 48 };
+
+    struct Cached {
+        uint64_t key;
+        const void *addr;
+        size_t len;
+        size_t stride;
+        size_t rows;
+        void *surface;
+        uint32_t lastUse;
+    };
+    Cached mCache[kMaxCached];
+    int mNumCached;
+    uint32_t mUseCount;
+    std::atomic<bool> mInvalidate;
 
     void *mContext;
     bool mInitTried;

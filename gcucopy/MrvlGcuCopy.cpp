@@ -52,6 +52,7 @@ static struct {
     decltype(&gcuFinish) finish;
     decltype(&gcuGetError) getError;
     decltype(&_gcuCreatePreAllocBuffer) createPreAllocBuffer;
+    decltype(&_gcuFlushCache) flushCache;  // optional
     bool ok;
 } sGcu;
 static pthread_once_t sGcuOnce = PTHREAD_ONCE_INIT;
@@ -78,6 +79,7 @@ static void loadGcu() {
     SYM(getError, "gcuGetError");
     SYM(createPreAllocBuffer, "_gcuCreatePreAllocBuffer");
 #undef SYM
+    sGcu.flushCache = reinterpret_cast<decltype(sGcu.flushCache)>(dlsym(h, "_gcuFlushCache"));
     GCU_INIT_DATA initData;
     memset(&initData, 0, sizeof(initData));
     if (!sGcu.initialize(&initData)) {
@@ -102,12 +104,14 @@ bool MrvlGcuCopy::available() {
 }
 
 MrvlGcuCopy::MrvlGcuCopy()
-    : mContext(NULL), mInitTried(false), mPending(false), mNumSurfaces(0) {
+    : mNumCached(0), mUseCount(0), mInvalidate(false), mContext(NULL), mInitTried(false),
+      mPending(false), mNumSurfaces(0) {
 }
 
 MrvlGcuCopy::~MrvlGcuCopy() {
     if (mContext != NULL) {
         finish();
+        dropCache();
         sGcu.destroyContext((GCUContext)mContext);
     }
 }
@@ -209,8 +213,54 @@ void *MrvlGcuCopy::createSurface(void *context, const void *addr, size_t len, si
     return surf;
 }
 
+// After finish(): no blit uses the cached surfaces.
+void MrvlGcuCopy::dropCache() {
+    for (int i = 0; i < mNumCached; i++) {
+        sGcu.destroySurface((GCUContext)mContext, (GCUSurface)mCache[i].surface);
+    }
+    mNumCached = 0;
+}
+
+void *MrvlGcuCopy::surface(uint64_t key, const void *addr, size_t len, size_t stride,
+        size_t rows) {
+    if (key == 0) {
+        void *s = createSurface(mContext, addr, len, stride, rows);
+        if (s != NULL) {
+            mSurfaces[mNumSurfaces++] = s;  // destroyed by finish()
+        }
+        return s;
+    }
+    mUseCount++;
+    for (int i = 0; i < mNumCached; i++) {
+        Cached &c = mCache[i];
+        if (c.key == key && c.addr == addr && c.len == len && c.stride == stride
+                && c.rows == rows) {
+            c.lastUse = mUseCount;
+            return c.surface;
+        }
+    }
+    void *s = createSurface(mContext, addr, len, stride, rows);
+    if (s == NULL) {
+        return NULL;
+    }
+    int slot = mNumCached;
+    if (slot == kMaxCached) {
+        // replace the least recently used one; a queued blit may still use it
+        finish();
+        slot = 0;
+        for (int i = 1; i < mNumCached; i++) {
+            if (mCache[i].lastUse < mCache[slot].lastUse) slot = i;
+        }
+        sGcu.destroySurface((GCUContext)mContext, (GCUSurface)mCache[slot].surface);
+    } else {
+        mNumCached++;
+    }
+    mCache[slot] = {key, addr, len, stride, rows, s, mUseCount};
+    return s;
+}
+
 bool MrvlGcuCopy::copyPlane(const void *src, size_t srcStride, void *dst, size_t dstStride,
-        size_t rowBytes, size_t rows) {
+        size_t rowBytes, size_t rows, uint64_t srcKey, uint64_t dstKey) {
     // Copied as 32-bit pixels: every size must be a multiple of 4 bytes.
     if (rows == 0 || rowBytes == 0 || (rowBytes | srcStride | dstStride) % 4 != 0
             || rowBytes > srcStride || rowBytes > dstStride || !init()) {
@@ -223,12 +273,18 @@ bool MrvlGcuCopy::copyPlane(const void *src, size_t srcStride, void *dst, size_t
     size_t dstLen = dstStride * (rows - 1) + rowBytes;
 
     GCUContext ctx = (GCUContext)mContext;
-    GCUSurface s = createSurface(ctx, src, srcLen, srcStride, rows);
-    GCUSurface d = s != NULL ? createSurface(ctx, dst, dstLen, dstStride, rows) : NULL;
+    if (mInvalidate.exchange(false)) {
+        finish();
+        dropCache();
+    }
+    if (mNumSurfaces + 2 > kMaxSurfaces) {
+        finish();
+    }
+    GCUSurface s = (GCUSurface)surface(srcKey, src, srcLen, srcStride, rows);
+    GCUSurface d = s != NULL ? (GCUSurface)surface(dstKey, dst, dstLen, dstStride, rows) : NULL;
     if (s == NULL || d == NULL) {
-        if (s != NULL) sGcu.destroySurface(ctx, s);
-        if (d != NULL) sGcu.destroySurface(ctx, d);
         ALOGW("surface creation failed: %d", sGcu.getError());
+        finish();
         return false;
     }
     GCU_RECT rect;
@@ -245,29 +301,28 @@ bool MrvlGcuCopy::copyPlane(const void *src, size_t srcStride, void *dst, size_t
     blt.rotation = GCU_ROTATION_0;
     sGcu.blit(ctx, &blt);
     GCUenum err = sGcu.getError();
-    // Surfaces stay alive until the blit has completed (finish()).
-    mSurfaces[mNumSurfaces++] = s;
-    mSurfaces[mNumSurfaces++] = d;
+    // Uncached surfaces stay alive until the blit has completed (finish()).
     mPending = true;
     if (err != GCU_NO_ERROR) {
         ALOGW("gcuBlit failed: %d", err);
         finish();
+        if (srcKey != 0 || dstKey != 0) {
+            dropCache();
+        }
         return false;
-    }
-    if (mNumSurfaces + 2 > kMaxSurfaces) {
-        finish();
     }
     return true;
 }
 
-bool MrvlGcuCopy::copyLinear(const void *src, void *dst, size_t len) {
+bool MrvlGcuCopy::copyLinear(const void *src, void *dst, size_t len, uint64_t srcKey,
+        uint64_t dstKey) {
     // libgcu refuses wrapped surfaces with an odd row count (GCU_INVALID_PARAMETER for 765
     // rows); keep it a multiple of 16 and copy the few leftover rows with the CPU.
     size_t rows = (len / kLinearRow) & ~(size_t)15;
     if (rows == 0) {
         return false;
     }
-    bool ok = copyPlane(src, kLinearRow, dst, kLinearRow, kLinearRow, rows);
+    bool ok = copyPlane(src, kLinearRow, dst, kLinearRow, kLinearRow, rows, srcKey, dstKey);
     finish();
     if (!ok) {
         return false;
@@ -277,6 +332,22 @@ bool MrvlGcuCopy::copyLinear(const void *src, void *dst, size_t len) {
         memcpy((uint8_t *)dst + done, (const uint8_t *)src + done, len - done);
     }
     return true;
+}
+
+bool MrvlGcuCopy::invalidateCpuCache(void *addr, size_t len) {
+    if (!init() || sGcu.flushCache == NULL || len == 0) {
+        return false;
+    }
+    sGcu.flushCache((GCUContext)mContext, (GCUVirtualAddr)addr, (GCUuint)len, GCU_INVALIDATE);
+    return sGcu.getError() == GCU_NO_ERROR;
+}
+
+bool MrvlGcuCopy::cleanCpuCache(void *addr, size_t len) {
+    if (!init() || sGcu.flushCache == NULL || len == 0) {
+        return false;
+    }
+    sGcu.flushCache((GCUContext)mContext, (GCUVirtualAddr)addr, (GCUuint)len, GCU_CLEAN);
+    return sGcu.getError() == GCU_NO_ERROR;
 }
 
 void MrvlGcuCopy::finish() {
