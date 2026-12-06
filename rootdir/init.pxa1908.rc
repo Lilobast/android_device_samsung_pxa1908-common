@@ -479,6 +479,10 @@ on property:sys.boot_completed=1
     # The 2D engine composes every frame (HWC) and copies decoded video: its ondemand governor
     # (up at 90 % load) left it at 156/312 MHz, 1080p video then missed frames (uneven 1/3 vsyncs).
     write /sys/devices/platform/soc.2/d4200000.axi/c0400000.gpu/gpu/gpu1/gpufreq/ondemand/up_threshold 60
+    # The 3D core's ondemand (up at 90 % load, 50 ms) sat at 156 MHz under sustained 3D load that keeps the GPU
+    # only ~50 % busy (CPU/GPU handoffs): ramp up at 50 % and hold the higher clock 10 samples before dropping.
+    write /sys/devices/platform/soc.2/d4200000.axi/c0400000.gpu/gpu/gpu0/gpufreq/ondemand/up_threshold 50
+    write /sys/devices/platform/soc.2/d4200000.axi/c0400000.gpu/gpu/gpu0/gpufreq/ondemand/sampling_down_factor 10
     write /sys/class/devfreq/devfreq-ddr/governor throughput
     write /sys/class/devfreq/devfreq-ddr/polling_interval 50
     write /sys/devices/system/cpu/cpufreq/interactive/hispeed_freq 624000
