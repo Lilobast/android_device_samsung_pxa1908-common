@@ -28,6 +28,10 @@ dontaudit hal_memtrack_default debugfs:file r_file_perms;
 allow mediacodec sysfs_uio:dir r_dir_perms;
 allow mediacodec sysfs_uio:file r_file_perms;
 allow mediacodec sysfs_uio:lnk_file read;
+# Same maps for the camera HAL's JPEG encoder and OMX in mediaserver (video recording, codecremote=false)
+allow mediaserver sysfs_uio:dir r_dir_perms;
+allow mediaserver sysfs_uio:file r_file_perms;
+allow mediaserver sysfs_uio:lnk_file read;
 
 # zygote preloads the Vivante GL driver
 allow zygote gpu_device:chr_file rw_file_perms;
