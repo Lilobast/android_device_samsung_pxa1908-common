@@ -81,6 +81,7 @@
 /dev/block/mmcblk0p6             u:object_r:efs_block_device:s0
 /dev/block/mmcblk0p8             u:object_r:recovery_block_device:s0
 /dev/block/mmcblk0p9             u:object_r:boot_block_device:s0
+/dev/block/mmcblk0p12            u:object_r:misc_block_device:s0
 /dev/block/mmcblk0p13            u:object_r:mrvl_nvm_block_device:s0
 /dev/block/mmcblk0p15            u:object_r:frp_block_device:s0
 /dev/block/mmcblk0p16            u:object_r:system_block_device:s0
