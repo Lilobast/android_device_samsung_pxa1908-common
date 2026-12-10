@@ -37,6 +37,11 @@ allow hal_gnss_default gps_data_file:sock_file create_file_perms;
 allow hal_gnss_default gpslpm_srv:unix_dgram_socket sendto;
 allow gpslpm_srv hal_gnss_default:unix_dgram_socket sendto;
 allow hal_gnss_default { shell_exec toolbox_exec }:file rx_file_perms;
+# The GNSS coprocessor (M3) hands its acquisition results to the HAL in ION buffers (threads
+# ACQ_POST, LpmIntSock). Without this every channel reads 0 dB-Hz: no satellites, ever.
+allow hal_gnss_default ion_device:chr_file rw_file_perms;
+# gpslpm_srv (permissive domain) talks to the M3 over /dev/amipc
+allow gpslpm_srv mrvl_cp_device:chr_file rw_file_perms;
 
 # Sensors HAL: input event nodes and the sensor char devices
 allow hal_sensors_default sensors_device:chr_file rw_file_perms;

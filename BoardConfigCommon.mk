@@ -89,3 +89,6 @@ SF_VSYNC_EVENT_PHASE_OFFSET_NS := 5000000
 # finished after SurfaceFlinger's wake-up and waited a whole period. Touch to scan-out in a Settings
 # drag or the notification shade: 32 -> 22 ms; frame rates unchanged.
 VSYNC_EVENT_PHASE_OFFSET_NS := 11500000
+
+# Widevine L3: blobs are not redistributable and live in a local-only folder (absent = no Widevine)
+-include vendor/samsung/widevine/BoardConfigWidevine.mk

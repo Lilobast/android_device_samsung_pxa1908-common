@@ -97,3 +97,5 @@
 # at_router sockets (init.tel.rc)
 /dev/socket/atil2?                u:object_r:mrvl_at_socket:s0
 /dev/socket/embmsd               u:object_r:mrvl_at_socket:s0
+# fs_mgr runs it before mounting /data to free the crypto footer (same domain as e2fsck)
+/system/bin/resize2fs    u:object_r:fsck_exec:s0
