@@ -133,3 +133,7 @@ chmod 0664 /sys/class/host_notify/usb_otg/booster
 
 # Google FRP solution
 /dev/block/platform/soc.2/by-name/PERSISTENT    0660    system    system
+
+# PMIC RTC (88pm88x, battery backed): the kernel loads and saves the wall clock here and
+# AlarmManager writes the hctosys RTC on time changes
+/dev/rtc1 0640 system system
