@@ -65,6 +65,10 @@ allow { system_server audioserver hal_sensors_default } { efs_file app_efs_file 
 # init: Marvell modem/GPS/TZ setup writes
 allow init { gps_device tz_device }:chr_file { write ioctl };
 
+# Keymaster (keystore.mrvl.so via libtee_client) talks to the TrustZone driver. Without it every key fell
+# back to software and vold could not create the FDE key: encryption aborted and rebooted.
+allow hal_keymaster_default tz_device:chr_file rw_file_perms;
+
 # Harmless
 dontaudit radio system_app_data_file:dir getattr;
 dontaudit hal_audio_default system_data_file:file { append open read };

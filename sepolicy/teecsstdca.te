@@ -1,0 +1,14 @@
+# teec_sstd_ca: secure storage for the Marvell TEE trusted apps. The keystore TA keeps its keys in
+# /teesst (SSTD partition) and asks for them through a TEE callback; without this daemon every
+# hardware key request blocked in the TEE. Started as root, it drops to system.
+type teecsstdca, domain;
+type teecsstdca_exec, exec_type, file_type;
+init_daemon_domain(teecsstdca)
+
+allow teecsstdca self:capability { setuid setgid ipc_lock };
+allow teecsstdca tz_device:chr_file rw_file_perms;
+allow teecsstdca teesst_data_file:dir create_dir_perms;
+allow teecsstdca teesst_data_file:file create_file_perms;
+
+# It runs system() to set its own oom_score_adj; not needed
+dontaudit teecsstdca shell_exec:file execute;

@@ -3,6 +3,8 @@
 on fs
     mkdir /teesst 0700 root root
     mount ext4 /dev/block/platform/soc.2/by-name/SSTD /teesst
+    # teec_sstd_ca drops to system after starting
+    chown system system /teesst
     chmod 0700 /teesst
     restorecon -R /teesst
 

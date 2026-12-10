@@ -6,6 +6,7 @@
 /system/bin/tel_lpm\.sh           u:object_r:marvelltel_exec:s0
 /system/bin/run_composite\.sh     u:object_r:marvelltel_exec:s0
 /system/bin/MarvellWirelessDaemon u:object_r:mwirelessd_exec:s0
+/system/bin/teec_sstd_ca         u:object_r:teecsstdca_exec:s0
 /system/bin/gpslpm_srv            u:object_r:gpslpm_srv_exec:s0
 /system/bin/eeh                   u:object_r:mrvl_tel_exec:s0
 /system/bin/nvm                   u:object_r:mrvl_tel_exec:s0
